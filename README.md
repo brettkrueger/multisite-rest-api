@@ -147,3 +147,9 @@ The examples below use a JWT. With an Application Password, swap the `-H "Author
 - **Examples:**  
 `curl -X PATCH "https://example.com/wp-json/wp/v2/sites/assign?blog_id=13" -H "Authorization: Bearer JWT_TOKEN"`  
 `curl -X PATCH "https://example.com/wp-json/wp/v2/sites/assign?user_id=3&blog_id=13&role=editor" -H "Authorization: Bearer JWT_TOKEN"`  
+
+## Development ##
+
+`tests/smoke/run.sh` starts a throwaway multisite in Docker and calls every endpoint as an anonymous visitor, an ordinary user and a super admin. It needs Docker and curl. Pass a `wordpress` image tag to test a specific version:
+
+`tests/smoke/run.sh wordpress:7.2-php8.6-apache`
