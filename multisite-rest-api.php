@@ -1,12 +1,18 @@
 <?php
 /**
- * Plugin Name: Multisite Rest API
+ * Plugin Name: Multisite REST API
  * Plugin URI: https://krux.us/multisite-rest-api/
  * Description: Adds multisite functionality to Rest API
- * Version: 1.3.0
+ * Version: 1.4.0
+ * Requires at least: 5.1
+ * Requires PHP: 7.0
  * Author: Brett Krueger
  * Author URI: https://krux.us
+ * License: GPLv2 or later
+ * License URI: http://www.gnu.org/licenses/gpl-2.0.html
  */
+
+if ( ! defined( 'ABSPATH' ) ) exit;
 
 /* Setup routes for site management */
 
@@ -14,46 +20,38 @@ add_action( 'rest_api_init', function () {
   register_rest_route('wp/v2', '/sites/?(?P<blog_id>\d+)?', [
     'methods'  => "GET",
     'callback' => 'wmra_sites_callback',
+    'permission_callback' => 'is_user_logged_in',
     'args' => [
-      'blog_id',
+      'blog_id' => ['type' => 'integer'],
     ],
   ]);
 });
 
 add_action( 'rest_api_init', function () {
-  $now = current_time( 'mysql', true );
   register_rest_route('wp/v2', '/sites/create', [
     'methods'  => "POST",
     'callback' => 'wmra_sites_callback',
+    'permission_callback' => 'is_user_logged_in',
     'args' => [
-      'domain',
-  		'path',
-  		'title',
-      'email',
-      'password',
-      'user_id',
-  		'network_id'   => get_current_network_id(),
-  		'registered'   => $now,
-  		'last_updated' => $now,
-  		'public'       => 1,
-  		'archived'     => 0,
-  		'mature'       => 0,
-  		'spam'         => 0,
-  		'deleted'      => 0,
-  		'lang_id'      => 0,
+      'domain'   => ['type' => 'string'],
+      'path'     => ['type' => 'string'],
+      'title'    => ['type' => 'string'],
+      'email'    => ['type' => 'string'],
+      'password' => ['type' => 'string'],
+      'user_id'  => ['type' => 'integer'],
     ],
   ]);
 });
 
 add_action( 'rest_api_init', function () {
-  $now = current_time( 'mysql', true );
   register_rest_route('wp/v2', '/sites/assign', [
     'methods'  => "PATCH",
     'callback' => 'wmra_sites_callback',
+    'permission_callback' => 'is_user_logged_in',
     'args' => [
-	'user_id',
-	'blog_id',
-	'role',
+      'user_id' => ['type' => 'integer'],
+      'blog_id' => ['type' => 'integer'],
+      'role'    => ['type' => 'string'],
     ],
   ]);
 });
@@ -62,10 +60,11 @@ add_action( 'rest_api_init', function () {
   register_rest_route('wp/v2', '/sites/update', [
     'methods'  => "PUT",
     'callback' => 'wmra_sites_callback',
+    'permission_callback' => 'is_user_logged_in',
     'args' => [
-      'blog_id',
-      'option',
-      'value',
+      'blog_id' => ['type' => 'integer'],
+      'option'  => ['type' => 'string'],
+      'value'   => [],
     ],
   ]);
 });
@@ -74,8 +73,9 @@ add_action( 'rest_api_init', function () {
   register_rest_route('wp/v2', '/sites/delete/?(?P<blog_id>\d+)?', [
     'methods'  => "DELETE",
     'callback' => 'wmra_sites_callback',
+    'permission_callback' => 'is_user_logged_in',
     'args' => [
-      'blog_id',
+      'blog_id' => ['type' => 'integer'],
     ],
   ]);
 });
@@ -101,10 +101,11 @@ function get_or_create_user_by_email($dirty_email, $username, $password = null) 
   // Create a new user with a random password
   if ($password === null) $password = wp_generate_password(12, false);
   $user_id = wpmu_create_user($username, $password, $email);
-  wp_new_user_notification($user_id, $password);
   // Its possible for the $user_id to be false here, but it seems to
   // be only in extreme cases where the database is failing or some
   // other odd circumstance happens
+  if (! $user_id) return false;
+  wp_new_user_notification($user_id, null, 'both');
   return (get_user_by('id', $user_id));
 }
 
@@ -114,14 +115,10 @@ function wmra_sites_callback( $request ) {
       $params = $request->get_params();
       $route = $request->get_route();
       $user = get_current_user_id();
-      if(! $params["blog_id"]) {
-        $site_id = explode('/', $matches[0])[1];
-      } else {
-        $site_id = $params["blog_id"];
-      }
-      if($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match("/sites\/?/", $route, $matches)) {
-        if(($params["blog_id"]) || (preg_match("/sites\/\d\/?/", $route, $matches))) {
-          if(! is_user_member_of_blog($user, $site_id)) {
+      $site_id = $params["blog_id"] ?? null;
+      if($request->get_method() === 'GET' && preg_match("/sites\/?/", $route, $matches)) {
+        if(! empty($params["blog_id"]) || (preg_match("/sites\/\d\/?/", $route, $matches))) {
+          if(! current_user_can('manage_sites') && ! is_user_member_of_blog($user, $site_id)) {
             return rest_ensure_response('Invalid user permissions.');
           } else {
             return rest_ensure_response( get_site( $site_id ));
@@ -130,7 +127,10 @@ function wmra_sites_callback( $request ) {
         elseif(preg_match("/sites\/?$/", $route, $matches)) {
           if(! current_user_can('create_sites')) {
             $user_sites = get_blogs_of_user( $user );
-            return rest_ensure_response( get_sites( $user_sites ));
+            if(! $user_sites) {
+              return rest_ensure_response( [] );
+            }
+            return rest_ensure_response( get_sites( [ 'site__in' => wp_list_pluck( $user_sites, 'userblog_id' ) ] ));
           } else {
             return rest_ensure_response( get_sites());
           }
@@ -141,29 +141,29 @@ function wmra_sites_callback( $request ) {
           return rest_ensure_response('Invalid user permissions.');
           die();
         } else {
-          if(! $params["domain"]) {
+          if(empty($params["domain"])) {
             return rest_ensure_response('You must provide a domain.');
             die();
           } else {
             $domain = $params["domain"];
           }
-          if(! $params["path"]) {
+          if(empty($params["path"])) {
             $path = '/';
           } else {
             $path = $params["path"];
           }
-          if (! $params["title"]) {
+          if (empty($params["title"])) {
             $title = $domain;
           } else {
             $title = $params["title"];
           }
-          if (! $params["user_id"]) {
+          if (empty($params["user_id"])) {
             $user_id = $user;
           } else {
             $user_id = $params["user_id"];
           }
-          if ($params["email"]) {
-            $user = get_or_create_user_by_email($params["email"], $params["email"], $params["password"] ? $params["password"] : null);
+          if (! empty($params["email"])) {
+            $user = get_or_create_user_by_email($params["email"], $params["email"], ! empty($params["password"]) ? $params["password"] : null);
             if (!$user) {
               return rest_ensure_response('Email is invalid.');
               die();
@@ -178,10 +178,16 @@ function wmra_sites_callback( $request ) {
           return rest_ensure_response('Invalid user permissions.');
           die();
         } else {
+          if(empty($params["blog_id"]) || ! get_site($params["blog_id"])) {
+            return rest_ensure_response('You must provide a valid blog_id.');
+          }
           $user_id = $params["user_id"] ?? $user;
           $blog_id = $params["blog_id"];
-          $role = $params["role"];
-          add_user_to_blog( $blog_id, $user_id, $role );
+          $role = ! empty($params["role"]) ? $params["role"] : get_blog_option($blog_id, 'default_role');
+          $added = add_user_to_blog( $blog_id, $user_id, $role );
+          if(is_wp_error($added)) {
+            return $added;
+          }
           return rest_ensure_response('User '.$user_id.' added to blog id '.$blog_id.'.');
         }
   	  }
@@ -190,8 +196,8 @@ function wmra_sites_callback( $request ) {
           return rest_ensure_response('Invalid user permissions.');
           die();
         } else {
-          $option = $params["option"];
-          $value = $params["value"];
+          $option = $params["option"] ?? null;
+          $value = $params["value"] ?? null;
           return rest_ensure_response(update_blog_option($site_id, $option, $value));
         }
         return $route;
