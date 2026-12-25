@@ -1,2 +1,4 @@
 multisite-rest-api/*
 .env
+tests/smoke/wp-cli.phar
+tests/smoke/creds.txt
